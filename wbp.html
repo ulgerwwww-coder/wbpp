@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zhenyaninkajusu Portfolyo - Eserler ve Tasarım</title>
+    <!-- Tailwind CSS Yüklemesi -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons Yüklemesi -->
+    <script type="module">
+        import { createIcons, Star, StarOff, X, ZoomIn, Image } from 'https://cdn.jsdelivr.net/npm/lucide@latest/dist/esm/lucide.js';
+        createIcons({ icons: { Star, StarOff, X, ZoomIn, Image } });
+    </script>
+    <!-- Firebase Modülleri -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, query, where, getDocs, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Firestore loglarını etkinleştir
+        setLogLevel('Debug');
+
+        // Global Firebase değişkenleri (Canvas tarafından sağlanır)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+
+        // Uygulama Başlatma ve Oturum Açma
+        const initFirebase = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                await new Promise(resolve => {
+                    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+                        if (user) {
+                            userId = user.uid;
+                        } else {
+                            if (initialAuthToken) {
+                                await signInWithCustomToken(auth, initialAuthToken);
+                                userId = auth.currentUser.uid;
+                            } else {
+                                await signInAnonymously(auth);
+                                userId = auth.currentUser.uid;
+                            }
+                        }
+                        document.getElementById('user-id-display').textContent = `Kullanıcı ID: ${userId}`;
+                        unsubscribe();
+                        resolve();
+                    });
+                });
+
+                console.log("Firebase ve Auth başarıyla başlatıldı. Kullanıcı ID:", userId);
+                loadRating('sen-kimsin-1'); // Oylamayı yükle
+            } catch (error) {
+                console.error("Firebase veya Auth başlatılırken hata oluştu:", error);
+                document.getElementById('user-id-display').textContent = 'Kullanıcı ID: Hata!';
+            }
+        };
+
+        // Oylama Verilerini Kaydetme
+        window.saveRating = async (bookId, rating) => {
+            if (!db || !userId) {
+                showToast('Hata: Kimlik doğrulama tamamlanmadı.', 'error');
+                return;
+            }
+            const docRef = doc(db, `artifacts/${appId}/public/data/ratings`, `${bookId}-${userId}`);
+            
+            try {
+                await setDoc(docRef, {
+                    bookId: bookId,
+                    userId: userId,
+                    rating: rating,
+                    timestamp: new Date()
+                });
+                showToast(`Başarılı! ${rating} yıldız kaydedildi.`, 'success');
+                updateRatingDisplay(rating);
+                // Ortalama oylama hesaplama (isteğe bağlı olarak sunucuda yapılabilir, burada basitçe güncelliyoruz)
+            } catch (error) {
+                console.error("Oylama kaydedilirken hata oluştu:", error);
+                showToast('Hata: Oylama kaydedilemedi.', 'error');
+            }
+        };
+
+        // Oylama Verilerini Yükleme
+        const loadRating = async (bookId) => {
+             if (!db || !userId) return;
+
+             // Kullanıcının kendi oylamasını yükle
+             const docRef = doc(db, `artifacts/${appId}/public/data/ratings`, `${bookId}-${userId}`);
+             const docSnap = await getDoc(docRef);
+
+             if (docSnap.exists()) {
+                 const userRating = docSnap.data().rating;
+                 updateRatingDisplay(userRating);
+             } else {
+                 updateRatingDisplay(0); // Oylama yapılmadıysa 0 göster
+             }
+             
+             // Ortalama oylamayı yükle (basitleştirilmiş)
+             // Not: Gerçek uygulamada, oylama sayısını artırmamak için bu sorgu yerine sunucu tabanlı toplama tercih edilmelidir.
+             const q = query(collection(db, `artifacts/${appId}/public/data/ratings`), where("bookId", "==", bookId));
+             const snapshot = await getDocs(q);
+             let totalRating = 0;
+             snapshot.forEach(doc => {
+                 totalRating += doc.data().rating;
+             });
+             const avgRating = snapshot.size > 0 ? (totalRating / snapshot.size).toFixed(1) : 'N/A';
+             
+             document.getElementById('avg-rating').textContent = `Ortalama: ${avgRating} (${snapshot.size} oy)`;
+        };
+        
+        // Oylama Yıldızlarını Güncelleme
+        const updateRatingDisplay = (rating) => {
+            const starsContainer = document.getElementById('rating-stars');
+            starsContainer.innerHTML = '';
+            for (let i = 1; i <= 5; i++) {
+                const starElement = document.createElement('div');
+                starElement.className = 'cursor-pointer transition duration-150 transform hover:scale-110';
+                starElement.setAttribute('onclick', `saveRating('sen-kimsin-1', ${i})`);
+                
+                let iconName = (i <= rating) ? 'star' : 'star-off';
+                let colorClass = (i <= rating) ? 'text-pink-400' : 'text-gray-600';
+                
+                starElement.innerHTML = `
+                    <svg class="w-6 h-6 inline-block ${colorClass}" data-lucide="${iconName}"></svg>
+                `;
+                starsContainer.appendChild(starElement);
+            }
+            createIcons({ icons: { Star, StarOff, X, ZoomIn, Image } }); // Yeni ikonları da güncelledik
+        };
+
+        // Toast Bildirimi Gösterme
+        window.showToast = (message, type) => {
+            const toast = document.getElementById('toast-notification');
+            toast.textContent = message;
+            toast.className = `fixed bottom-5 right-5 p-4 rounded-lg shadow-xl z-50 transition-opacity duration-300 ${type === 'success' ? 'bg-green-600' : 'bg-red-600'} text-white opacity-0`;
+            
+            // Neon etki için ufak bir gölge
+            toast.style.boxShadow = `0 0 15px ${type === 'success' ? 'rgba(52, 211, 163, 0.7)' : 'rgba(239, 68, 68, 0.7)'}`;
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0');
+                toast.classList.add('opacity-100');
+            });
+
+            setTimeout(() => {
+                toast.classList.remove('opacity-100');
+                toast.classList.add('opacity-0');
+            }, 3000);
+        };
+
+        // Modal Açma Fonksiyonu (Yazı İçin)
+        window.openModal = (bookId) => {
+            let title = '';
+            let content = '';
+
+            switch (bookId) {
+                case 'sen-kimsin-1':
+                    title = "1 | Y/N";
+                    content = document.getElementById('sen-kimsin-content').innerHTML;
+                    break;
+                case 'sarkac-0':
+                    title = "Sarkaç V2, 0.Bölüm: Giriş";
+                    content = document.getElementById('sarkac-content').innerHTML;
+                    break;
+                default:
+                    return;
+            }
+
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-body').innerHTML = content;
+            document.getElementById('reading-modal').classList.remove('opacity-0', 'pointer-events-none');
+            document.body.style.overflow = 'hidden'; // Arka planı kilitle
+        };
+
+        // Modal Kapatma Fonksiyonu (Yazı İçin)
+        window.closeModal = () => {
+            document.getElementById('reading-modal').classList.add('opacity-0', 'pointer-events-none');
+            document.body.style.overflow = 'auto'; // Arka planı serbest bırak
+        };
+
+        // YENİ: Görsel Büyütme Modal Açma Fonksiyonu
+        window.openImageModal = (src, alt) => {
+            const imageModal = document.getElementById('image-modal');
+            document.getElementById('modal-image').src = src;
+            document.getElementById('modal-image-caption').textContent = alt;
+
+            imageModal.classList.remove('opacity-0', 'pointer-events-none');
+            document.body.style.overflow = 'hidden';
+        };
+
+        // YENİ: Görsel Büyütme Modal Kapatma Fonksiyonu
+        window.closeImageModal = () => {
+            document.getElementById('image-modal').classList.add('opacity-0', 'pointer-events-none');
+            document.body.style.overflow = 'auto';
+        };
+
+
+        // Paralaks Kaydırma Efekti
+        window.addEventListener('scroll', () => {
+            const scrollY = window.scrollY;
+            const parallaxElements = document.querySelectorAll('.parallax-bg');
+            parallaxElements.forEach(el => {
+                const speed = parseFloat(el.getAttribute('data-speed'));
+                el.style.transform = `translateY(${scrollY * speed}px)`;
+            });
+        });
+
+        // Sihirli Kalem Efekti (Basit bir animasyonla simüle ediliyor)
+        const applyPenEffect = () => {
+            const title = document.getElementById('main-title');
+            title.style.opacity = 0;
+            setTimeout(() => {
+                title.style.transition = 'opacity 2s ease-in-out';
+                title.style.opacity = 1;
+            }, 500);
+        };
+        
+        // Sayfa yüklendiğinde başlat
+        window.onload = () => {
+            initFirebase();
+            applyPenEffect();
+            
+            // ESC tuşu ile modal kapatma
+            document.addEventListener('keydown', (e) => {
+                const readingModalOpen = !document.getElementById('reading-modal').classList.contains('opacity-0');
+                const imageModalOpen = !document.getElementById('image-modal').classList.contains('opacity-0');
+
+                if (e.key === 'Escape') {
+                    if (readingModalOpen) {
+                        closeModal();
+                    } else if (imageModalOpen) {
+                        closeImageModal();
+                    }
+                }
+            });
+        };
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d0c1d; /* Koyu Uzay Mavi/Mor */
+            color: #f0f0f0;
+        }
+
+        .neon-text {
+            color: #f472b6; /* Neon Pembe */
+            text-shadow: 0 0 7px #ec4899, 0 0 10px #f472b6, 0 0 15px #f472b6;
+        }
+
+        .neon-glow {
+            box-shadow: 0 0 10px #f472b6, 0 0 20px #f472b6 inset;
+        }
+
+        .parallax-bg {
+            transition: transform 0.1s ease-out;
+        }
+
+        /* Özel Kaydırma Çubuğu Stili */
+        .custom-scroll::-webkit-scrollbar {
+            width: 8px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background-color: #ec4899;
+            border-radius: 10px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: #1f2937;
+        }
+
+        /* Hikaye Metninde Vurgu */
+        .story-highlight {
+            color: #d8b4fe; /* Açık mor vurgu */
+            font-weight: bold;
+        }
+
+        /* Görsel Kartlarına Hafif Etkileşim İpucu */
+        .image-card:hover img {
+            cursor: pointer;
+            filter: brightness(1.1);
+            transform: scale(1.02);
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <!-- Arka Plan Yıldızları (Paralaks Efekti) -->
+    <div class="fixed inset-0 overflow-hidden -z-10">
+        <!-- Daha hızlı hareket eden yıldız katmanı -->
+        <div class="parallax-bg absolute inset-0 bg-[url('https://placehold.co/1200x800/0d0c1d/f0f0f0?text=**')] opacity-50" style="background-size: 500px 500px;" data-speed="0.1"></div>
+        <!-- Daha yavaş hareket eden yıldız katmanı -->
+        <div class="parallax-bg absolute inset-0 bg-[url('https://placehold.co/1200x800/0d0c1d/f0f0f0?text=.')] opacity-30" style="background-size: 200px 200px;" data-speed="0.05"></div>
+        <!-- En yavaş hareket eden yıldız katmanı -->
+        <div class="parallax-bg absolute inset-0 bg-[url('https://placehold.co/1200x800/0d0c1d/f0f0f0?text=*')] opacity-20" style="background-size: 800px 800px;" data-speed="0.02"></div>
+    </div>
+
+
+    <header class="p-4 sm:p-6 bg-black/30 backdrop-blur-sm shadow-lg sticky top-0 z-40 border-b border-pink-500/50">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div id="main-title" class="text-3xl sm:text-4xl font-extrabold tracking-wider neon-text transition-opacity duration-1000">
+                ZHENYANINKAJUSU WBP
+            </div>
+            <p id="user-id-display" class="text-xs text-gray-400 p-2 rounded-full bg-pink-500/10 hidden sm:block">Kullanıcı ID: Yükleniyor...</p>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-4 sm:p-8 space-y-16">
+
+        <!-- HERO SECTION -->
+        <section class="text-center py-16 sm:py-24 rounded-2xl bg-black/40 backdrop-blur-md shadow-2xl neon-glow">
+            <h1 class="text-5xl sm:text-7xl font-black mb-4 neon-text">Eserler Portfolyosu</h1>
+            <p class="text-lg sm:text-2xl text-gray-300 max-w-3xl mx-auto">
+                Yazarın tek kitaplık eseri olan "SEN KİMSİN?" ve yeniden uyarlanan "Sarkaç V2" projelerinin dijital ve koleksiyonluk tasarım vizyonunu keşfedin.
+            </p>
+        </section>
+
+        <!-- DUYURULAR SECTION -->
+        <section id="duyurular" class="space-y-8">
+            <h2 class="text-4xl font-bold border-b border-pink-500 pb-4 neon-text">Resmi Duyurular</h2>
+            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+                <!-- Duyuru Kartı 1 -->
+                <div class="bg-gray-900/70 p-5 rounded-xl shadow-lg border border-pink-500/30 overflow-hidden transform hover:scale-[1.03] transition duration-300 image-card">
+                    <img src="https://i.hizliresim.com/qk49vht.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x250/1f2937/f472b6?text=Duyuru+Görseli';" alt="Duyuru Görseli" class="w-full h-auto rounded-md mb-4 aspect-video object-cover transition-transform duration-300">
+                    <h4 class="text-2xl font-semibold mb-2 text-pink-300">DUYURU1</h4>
+                    <p class="text-sm text-gray-500">
+                        <span class="font-bold text-pink-400">Yayın Tarihi:</span> 05.12.2025
+                    </p>
+                    <p class="text-gray-400 mt-3 text-sm">
+                        Bu, yazarın okuyucularına iletmek istediği önemli bir resmi duyurudur. Detaylar için ilgili sosyal medya kanallarını takip edebilirsiniz.
+                    </p>
+                </div>
+                <!-- Diğer duyurular buraya eklenebilir -->
+            </div>
+        </section>
+
+        <!-- ESERLER (BOOKS) SECTION - Kapak resimlerine de büyütme özelliği eklendi -->
+        <section id="eserler" class="space-y-12">
+            <h2 class="text-4xl font-bold border-b border-pink-500 pb-4 neon-text">Eserler</h2>
+            
+            <div class="grid md:grid-cols-2 gap-12">
+                
+                <!-- KİTAP 1: SEN KİMSİN? -->
+                <div class="book-card bg-gray-900/70 p-6 sm:p-8 rounded-xl shadow-lg border border-pink-500/30">
+                    <h3 class="text-3xl font-extrabold mb-4 text-pink-400">SEN KİMSİN?</h3>
+                    <img src="https://i.hizliresim.com/dubi6cs.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/300x450/1e293b/f472b6?text=Kapak+Yok';" alt="SEN KİMSİN? Kitap Kapağı" class="w-2/3 mx-auto h-auto rounded-lg shadow-2xl mb-6 transform hover:scale-[1.02] transition duration-300 image-card">
+                    
+                    <div class="text-center mt-4">
+                        <p class="text-sm text-gray-400 italic">
+                            Y/N o akşam issiz bir karanlıkta isiltili kombini ile hayatinin en kotu gununu yasadi ve hayatini tepe taslak edicek o olay ile karsilasti.
+                        </p>
+                         <!-- İstenen pembe yazı eklendi -->
+                        <p class="text-sm mt-2 tracking-wider text-pink-500" style="text-shadow: 0 0 5px #ec4899;">kapak tasarımı laklaklakhira</p>
+                    </div>
+
+                    <button onclick="openModal('sen-kimsin-1')" class="mt-6 w-full py-3 rounded-lg font-bold text-lg bg-pink-600 hover:bg-pink-700 transition duration-300 shadow-xl neon-glow">
+                        1 | Y/N Bölümünü Oku
+                    </button>
+                    
+                    <div class="mt-8 pt-4 border-t border-gray-700">
+                        <h4 class="text-xl font-semibold mb-3 text-center text-gray-200">Bölüm Oylaması (1 | Y/N)</h4>
+                        <div id="rating-stars" class="flex justify-center space-x-2">
+                            <!-- Yıldızlar JS ile doldurulacak -->
+                        </div>
+                        <p id="avg-rating" class="text-center text-sm mt-2 text-gray-400">Ortalama: Yükleniyor...</p>
+                    </div>
+                </div>
+
+                <!-- KİTAP 2: SARKAÇ V2 -->
+                <div class="book-card bg-gray-900/70 p-6 sm:p-8 rounded-xl shadow-lg border border-pink-500/30">
+                    <h3 class="text-3xl font-extrabold mb-4 neon-text" style="color:#f472b6; text-shadow: 0 0 7px #ec4899;">Sarkaç V2</h3>
+                    <img src="https://i.hizliresim.com/gxmbcjg.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/300x450/1e293b/f472b6?text=Sarkaç+V2+Kapağı';" alt="Sarkaç V2 Kitap Kapağı" class="w-2/3 mx-auto h-auto rounded-lg shadow-2xl mb-6 transform hover:scale-[1.02] transition duration-300 image-card">
+                    
+                    <div class="text-center mt-4">
+                        <p class="text-sm text-gray-400 italic">
+                            Yazarın kendine has üslubuyla yeniden yorumladığı popüler eser. Hikayenin temelleri, yazarın vizyonuyla yeniden atılıyor.
+                        </p>
+                    </div>
+
+                    <button onclick="openModal('sarkac-0')" class="mt-6 w-full py-3 rounded-lg font-bold text-lg bg-pink-600 hover:bg-pink-700 transition duration-300 shadow-xl neon-glow">
+                        0. Bölüm: Giriş Oku
+                    </button>
+                    
+                    <div class="mt-8 pt-4 border-t border-gray-700">
+                        <p class="text-center text-sm text-gray-500">Oylama yakında eklenecektir.</p>
+                    </div>
+                </div>
+                
+            </div>
+        </section>
+
+        <!-- KOMBİN GALERİSİ (Outfits Gallery) -->
+        <section id="kombinler" class="space-y-8">
+            <h2 class="text-4xl font-bold border-b border-pink-500 pb-4 neon-text">Kombin Galerisi (SEN KİMSİN? - 1 | Y/N)</h2>
+            <p class="text-gray-400">1. Bölümde karakter Y/N'nin giydiği, detay takıntısıyla oluşturulmuş dikkat çekici kombinler.</p>
+            
+            <div class="grid sm:grid-cols-2 gap-8">
+                
+                <!-- Kombin 1 -->
+                <div class="bg-gray-900/70 p-5 rounded-lg border border-gray-700 shadow-lg image-card">
+                    <h4 class="text-xl font-semibold mb-3 text-pink-300">Okul Kombini</h4>
+                    <!-- Görsele Tıklama Özelliği Eklendi -->
+                    <img src="https://i.hizliresim.com/ku22y00.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x400/1f2937/9ca3af?text=Okul+Kombini';" alt="Okul Kombini: Pembe parlak tayt, sarı kazak ve mor mini etek" class="w-full h-auto rounded-md mb-4 transition-transform duration-300">
+                    <p class="text-sm text-gray-400">Pembe parlak tayt, sarı kazak, fıstık yeşili makyaj detayları ve kedi kulaklı taç ile. Eksik hissedilen mor mini etek eklemesi.</p>
+                </div>
+                
+                <!-- Kombin 2 -->
+                <div class="bg-gray-900/70 p-5 rounded-lg border border-gray-700 shadow-lg image-card">
+                    <h4 class="text-xl font-semibold mb-3 text-pink-300">CEO-Kun Arabası Kombini</h4>
+                     <!-- Görsele Tıklama Özelliği Eklendi -->
+                    <img src="https://i.hizliresim.com/genzrg9.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x400/1f2937/9ca3af?text=CEO-Kun+Kombini';" alt="CEO-Kun Arabası Kombini: Beyaz gömlek, turuncu kazak ve yeşil uzun etek" class="w-full h-auto rounded-md mb-4 transition-transform duration-300">
+                    <p class="text-sm text-gray-400">Beyaz gömlek, turuncu kazak, yeşil uzun etek ve kahverengi çizmeler. CEO-Kun ile zorla evliliğin başlangıcı.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- FİZİKSEL TASARIM DETAYLARI SECTION -->
+        <section id="fiziksel-tasarim" class="space-y-8">
+            <h2 class="text-4xl font-bold border-b border-pink-500 pb-4 neon-text">Koleksiyonluk Fiziksel Tasarım Detayları</h2>
+            <p class="text-gray-400">Eserin basılı versiyonu için planlanan premium koleksiyonluk tasarım öğeleri.</p>
+
+             <div class="grid sm:grid-cols-3 gap-8">
+                
+                <!-- Ciltli Yapı -->
+                <div class="bg-gray-900/70 p-5 rounded-lg border border-gray-700 shadow-lg image-card">
+                    <h4 class="text-xl font-semibold mb-3 text-pink-300">Ciltli Kitap (Hardcover) Yapısı</h4>
+                     <!-- Görsele Tıklama Özelliği Eklendi -->
+                    <img src="https://i.hizliresim.com/l5iv6p5.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x400/1f2937/9ca3af?text=Ciltli+Yapı';" alt="Ciltli Kitap (Hardcover) Yapısı Konsepti" class="w-full h-auto rounded-md mb-4 transition-transform duration-300">
+                    <p class="text-sm text-gray-400">Dayanıklılık ve premium hissiyat için mukavva, sırt bezi, pervaz ve şiraze detayları.</p>
+                </div>
+                
+                <!-- Yan Boyama -->
+                <div class="bg-gray-900/70 p-5 rounded-lg border border-gray-700 shadow-lg image-card">
+                    <h4 class="text-xl font-semibold mb-3 text-pink-300">Yan Boyama (Sprayed Edges)</h4>
+                     <!-- Görsele Tıklama Özelliği Eklendi -->
+                    <img src="https://i.hizliresim.com/gnyr6n0.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x400/1f2937/9ca3af?text=Yan+Boyama';" alt="Yan Boyama (Sprayed Edges) Uygulaması" class="w-full h-auto rounded-md mb-4 transition-transform duration-300">
+                    <p class="text-sm text-gray-400">Kitabın kenarlarına uygulanan popüler estetik süsleme tekniği. Pembe neon tonlarında planlandı.</p>
+                </div>
+                
+                <!-- Ciltli Kitap Tanıtım Görseli -->
+                <div class="bg-gray-900/70 p-5 rounded-lg border border-gray-700 shadow-lg image-card">
+                    <h4 class="text-xl font-semibold mb-3 text-pink-300">Ciltli Tanıtım Görseli</h4>
+                     <!-- Görsele Tıklama Özelliği Eklendi -->
+                    <img src="https://i.hizliresim.com/kv8n30z.png" onclick="openImageModal(this.src, this.alt)" onerror="this.onerror=null; this.src='https://placehold.co/400x400/1f2937/9ca3af?text=Tanıtım+Görseli';" alt="Ciltli Kitap Tanıtım Görseli" class="w-full h-auto rounded-md mb-4 transition-transform duration-300">
+                    <p class="text-sm text-gray-400">Basılı ürünün genel estetiğini ve koleksiyonluk duruşunu sergileyen görsel.</p>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="text-center py-8 text-gray-500 text-sm mt-12 border-t border-gray-700">
+        &copy; 2024 Zhenyaninkajusu WBP. Tüm Hakları Saklıdır.
+    </footer>
+    
+    <!-- Toast Bildirim Alanı -->
+    <div id="toast-notification" class="opacity-0 pointer-events-none fixed bottom-5 right-5 p-4 rounded-lg shadow-xl z-50 transition-opacity duration-300"></div>
+
+    <!-- OKUMA MODALI (Full Screen - Yazı İçin) -->
+    <div id="reading-modal" class="fixed inset-0 bg-black bg-opacity-95 z-50 flex items-center justify-center transition-opacity duration-300 opacity-0 pointer-events-none">
+        <div class="bg-gray-900/95 backdrop-blur-sm p-6 sm:p-10 rounded-xl w-full h-full max-w-4xl max-h-[90vh] shadow-2xl flex flex-col border border-pink-500/50">
+            
+            <!-- Modal Başlık ve Kapatma Butonu -->
+            <div class="flex justify-between items-center pb-4 border-b border-pink-500/50">
+                <h2 id="modal-title" class="text-3xl font-bold neon-text">Bölüm Adı</h2>
+                <button onclick="closeModal()" class="p-2 text-pink-400 hover:text-pink-600 transition duration-150 transform hover:scale-110">
+                    <svg data-lucide="x" class="w-8 h-8"></svg>
+                </button>
+            </div>
+            
+            <!-- Bölüm İçeriği (Kaydırılabilir) -->
+            <div id="modal-body" class="mt-6 flex-grow overflow-y-auto custom-scroll text-lg leading-relaxed text-gray-300">
+                <!-- İçerik JS ile doldurulacak -->
+            </div>
+
+            <!-- Modal Kapatma Düğmesi (Alt) -->
+            <div class="pt-6 border-t border-pink-500/50 mt-6 text-center">
+                <button onclick="closeModal()" class="py-2 px-6 rounded-lg font-bold bg-pink-600 hover:bg-pink-700 transition duration-300 neon-glow">
+                    Okumayı Bitir / Modalı Kapat
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- YENİ: GÖRSEL BÜYÜTME MODALI (Image Modal) -->
+    <div id="image-modal" onclick="closeImageModal()" class="fixed inset-0 bg-black bg-opacity-90 z-50 flex items-center justify-center transition-opacity duration-300 opacity-0 pointer-events-none p-4">
+        <div onclick="event.stopPropagation()" class="relative max-w-5xl max-h-full">
+            
+            <!-- Görüntü -->
+            <img id="modal-image" src="" alt="Büyütülmüş Görsel" class="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl neon-glow border border-pink-500/50" style="transition: transform 0.3s ease;">
+            
+            <!-- Açıklama (Caption) -->
+            <p id="modal-image-caption" class="text-center mt-4 text-lg text-pink-300 bg-gray-900/70 p-2 rounded-lg backdrop-blur-sm"></p>
+            
+            <!-- Kapatma Butonu -->
+            <button onclick="closeImageModal()" class="absolute top-4 right-4 p-3 rounded-full bg-black/50 text-white hover:bg-black/70 transition duration-300 transform hover:scale-110 focus:outline-none">
+                <svg data-lucide="x" class="w-6 h-6"></svg>
+            </button>
+        </div>
+    </div>
+
+
+    <!-- BÖLÜM İÇERİKLERİ (Gizli) -->
+    <!-- SEN KİMSİN? - 1 | Y/N -->
+    <div id="sen-kimsin-content" class="hidden">
+        <p class="mb-4">Çok geç kalmıştım olamaz !</p>
+        <p class="mb-4">Hemen gitmem gerekti okula.</p>
+        <p class="mb-4">Hemen hazırlandım, altıma pembe parlak bir tayt, üstüme sarı bir kazak, ayakkabı olarak siyah botlarımı giyindim. Dün bu kombin için çok uğraştığım ama değmiştir, okula en güzel şekilde gitmeliydim böyle takıntılarım mevcuttu bende yani.</p>
+        <p class="mb-4">Neyse sonra hemen makyaj masama koştum, gözümün üstüne fıstık yeşili bir renk sürdüm, lacivert rimel, siyah ruj sürdükten sonra sade ama lüks makyajımı sonlandırdım. Saçımı ise masa ile bukle bukle yapıp kedi kulaklı bir taç taktım, sahneydi.</p>
+        <p class="mb-4">Aksesuar olarak 5 tane şıngır şıngır olan bileklik taktım hepsi rengarenk, boynumda 12 tane (6 gümüş, 6 tanede altın renginde) kolye takındım ve müthiş kombinimi kirpiklerimle uyumlu postacı çantam ve kahverengi paltomla tamamladım.</p>
+        
+        <div class="border-y border-pink-500/50 my-6 py-2 text-center text-pink-300 font-semibold italic">
+            MODA TAKINTISI
+        </div>
+
+        <p class="mb-4">Moda tasarım okuyan bir öğrenci olarak bu kombin eksik hissediyordum bu yüzden dolabımı kurcaladım ve sonunda mor mini bir etek bulup taktın üstüne geçirdim, şimdi içime sanmıştı!</p>
+        <p class="mb-4">Koşa koşa aşağı indim ve 159-A otobüsünü 2 saat bekledikten sonra bindim ama ayakta olduğum için otobüste çok bunaldım.</p>
+        <p class="mb-4">Neyse işte sonra okulum vardım ben "Kuzenler Days" fakültesinde okuyordum. Bu okul en çok puan isteyen okuldu ve ben buradayım şaka mı?</p>
+        <p class="mb-4">Neyse herkes bana bakarken kulaklığımla Barış Manço "Arkadaşım Eşek" dinleye dinleye havalı şekilde giriş yaptım. Arkadaşım Taehyung oppa bana baktı ama ben ona yüz vermedim çünkü onu sevmiyorum ve ona ümit vermek istemedim sadece el salladım.</p>
+        <p class="mb-4">"aaaaaa y/n kombini müq şekerim" dedi Mükremin, bunuda sevmiyorum çok bok gibi giyiniyordu. Neyse işte oturdum bir yere. Ders bitiminde kimseyle konuşmadan eve 159-A'yı beklemeye başladım, bu otobüs her evrende çok geç geliyor aq. Neyse işte çay içe içe benim durağa yaklaşmıştık hemen ayaklandım "Abla kay kenarda geçek" dedim ittire ittire zar zor indim ve eve vardım.</p>
+
+        <div class="border-y border-pink-500/50 my-6 py-2 text-center text-pink-300 font-semibold italic">
+            EVDEKİ RUTİN
+        </div>
+        
+        <p class="mb-4">Üstüme yeşil avokadolu bir kazak, altıma pembe elmalı bir şort giyindim, üşüyordum o yüzden soba yaktım. Çok soğuktu bu aralar havalar.</p>
+        <p class="mb-4">Telefonumu açtım ve instagramda gezindim, kuzenim Mıstık'ın hesabına girdim.</p>
+        <p class="mb-4">Sevgilisi ile story atmıştı, çocuk ünlü bir iş adamının oğluydu, Mıstık hep zengin erkekler ile çıkıyormuş öyle işte.</p>
+        <p class="mb-4">Mangolu cipsimi yerken zorla evlendiğim CEO-KUN yazıverdi.</p>
+
+        <p class="my-6 text-2xl font-bold text-pink-400 text-center story-highlight tracking-widest">
+             "Y/N HEMEN ASAGI IN " 
+        </p>
+
+        <p class="mb-4">Yazmıştı, bu adamla babam beni zorla evlendirmişti. Evliydik ama ayrı evlerde yaşıyorduk öyleli yani. Neyse bu cama taş atmaya başlayınca bende aşağı indim.</p>
+
+        <p class="my-6 text-2xl font-bold text-red-400 text-center story-highlight tracking-widest">
+            " SONUNDA GELDIN" dedi kükreyerek . Sesi çok korkunçtu.
+        </p>
+
+        <p class="mb-4">" N-N- N-N-N- N-N-N- N-N-N- Ne-evar?" Dedim mırıldanarak.</p>
+
+        <p class="my-6 text-2xl font-bold text-red-400 text-center story-highlight tracking-widest">
+            " BU SAATTEN SONRA ARTIK BENIM EVIMDE KALİONSUN" dedi anırarak.
+        </p>
+
+        <p class="mb-4">Hayır olamazdı ben o evde yaşayamazdım ki. OH OMG ben asla gidemezdim oraya, olamazdı böyle bir şey.</p>
+        <p class="mb-4">" A-a -a -ama b-b-ben g-gelemem"</p>
+
+        <p class="my-6 text-2xl font-bold text-red-400 text-center story-highlight tracking-widest">
+            Kolumu tuttu ve bana bakarak tekrardan kükredi " SANA SORMADIM ZATEN !" 
+        </p>
+        
+        <div class="border-y border-pink-500/50 my-8 py-4 text-center text-pink-500 font-extrabold text-xl">
+            ... ZORLA BAŞLANGIÇ ...
+        </div>
+
+        <p class="mb-4">Şimdi ise üstüme beyaz gömlek, gömleğin üstüne turuncu kazak, altıma yeşil uzun etek, kahve rengi çizmeler giyinmiş arabadaydım.</p>
+        <p class="mb-4">Yanımda CEO-KUN oturuyordu! Omg yani.</p>
+        <p class="mb-4">Neyse eve geldik biz işte hizmetçiler beni karşıladı falan filandı sonra ertesi sabah oluverdi.</p>
+        <p class="mb-4">Ben kocaman bir odadaydım, CEO-KUN evimdeki eşyaların hepsini buraya getirtmiş bir de evimi satmış akşam, duyunca ağladım sonra bana araba aldı affettim.</p>
+        
+        <div class="border-y border-pink-500/50 my-8 py-4 text-center text-pink-500 font-extrabold text-xl">
+            - 2 YIL SONRA -
+        </div>
+        
+        <p class="mb-4">Artık okulu bitirmiş ve kendime KUZENDAYS mağazası açmıştım dünyanın en ünlü kıyafet markasıyım şu anda hahahaha.</p>
+        <p class="mb-4">Sonra önümde bir kaza oldu !!!!</p>
+        
+        <div class="mt-8 text-center text-4xl font-black neon-text">
+            - 1. BÖLÜM SONU -
+        </div>
+    </div>
+
+    <!-- SARKAÇ V2 - 0. Bölüm: Giriş -->
+    <div id="sarkac-content" class="hidden">
+        <p class="mb-4 text-xl font-bold text-pink-300">Sarkaç V2, 0.Bölüm: Giriş</p>
+        <p class="mt-4">Ben, "Zhenyanınkajusu Sen Kimsin" kitabının yazarıyım. Okurlarımın aşina olduğu özgün bir tarza sahibim. Bu nedenle, "Sarkaç" adlı eseri kendi üslubuma uygun bir şekilde yeniden uyarlamaya karar verdim.</p>
+        <p class="mt-4 text-gray-400 italic">Devamı yakında eklenecektir...</p>
+    </div>
+
+</body>
+</html>
